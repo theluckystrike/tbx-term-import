@@ -6,7 +6,9 @@ import { helloSettingItems } from './hello/settings';
 export interface TbxTermImportSettings { title: string }
 export const DEFAULT_SETTINGS: TbxTermImportSettings = { title: 'Glossary' };
 export function normalizeSettings(saved: Partial<TbxTermImportSettings> | null | undefined): TbxTermImportSettings {
- return { title: typeof saved?.title === 'string' && saved.title.trim() ? saved.title.trim().slice(0, 120) : DEFAULT_SETTINGS.title };
+ const raw = saved && typeof saved === 'object' && typeof saved.title === 'string' ? saved.title.trim().slice(0, 120) : '';
+ const safe = raw && !/[\\/:*?"<>|#^[\]]/.test(raw) && !Array.from(raw).some((c) => c.charCodeAt(0) < 32) && raw !== '.' && raw !== '..';
+ return { title: safe ? raw : DEFAULT_SETTINGS.title };
 }
 export class TbxTermImportSettingTab extends PluginSettingTab {
  constructor(app: ConstructorParameters<typeof PluginSettingTab>[0], public plugin: TbxTermImportPlugin) { super(app, plugin); }

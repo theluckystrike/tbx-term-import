@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runVector } from '../src/vectors';
-import { MAX_BYTES, MAX_RECORDS, readTbx, preview, renderGlossary, readGlossary, readLocalFile } from '../src/reader';
+import { MAX_BYTES, MAX_RECORDS, readTbx, preview, renderGlossary, readGlossary, readLocalFile, cell, freePath } from '../src/reader';
 import vectors from './fixtures/vectors.json';
 import { budget } from './time-scale';
 
@@ -54,5 +54,33 @@ describe('reader limits and inert output', () => {
 	it('rejects malformed attributes and an unbound namespace prefix', () => {
 		expect(() => readTbx('<martif><termEntry id="x" id="y"/></martif>')).toThrow('XML is not valid');
 		expect(() => readTbx('<martif><tb:termEntry/></martif>')).toThrow('XML is not valid');
+	});
+	it('handles UTF-8 BOM, CRLF, whitespace-only xml:lang, and non-string or NUL inputs defensively', () => {
+		const bomCrlf = '\uFEFF<?xml version="1.0" encoding="UTF-8"?>\r\n<martif>\r\n<termEntry id="c1"><langSet xml:lang="   "><tig><term>ignored</term></tig></langSet><langSet xml:lang="en"><tig><term>pump</term></tig></langSet><langSet xml:lang="fr"><tig><term>pompe</term></tig></langSet></termEntry>\r\n</martif>';
+		const parsed = readTbx(bomCrlf);
+		expect(parsed.languages).toEqual(['en', 'fr']);
+		expect(parsed.skipped).toContain('c1: a langSet has no xml:lang label.');
+		expect(() => readTbx(null as never)).toThrow('XML is not valid');
+		expect(() => readTbx('   ')).toThrow('XML is not valid');
+		expect(() => readTbx('<martif>\u0000<termEntry id="c1"/></martif>')).toThrow('XML is not valid');
+		expect(cell(null as never)).toBe('');
+		expect(cell(Number.NaN as never)).toBe('');
+	});
+	it('strips BOM and catches malformed JSON cleanly in readGlossary', () => {
+		const g = preview(readTbx('<martif><termEntry id="c1"><langSet xml:lang="en"><tig><term>pump</term></tig></langSet><langSet xml:lang="fr"><tig><term>pompe</term></tig></langSet></termEntry></martif>'), 'en', 'fr');
+		const md = '\uFEFF' + renderGlossary(g, 'local.tbx', [], []).replace(/\n/g, '\r\n');
+		expect(readGlossary(md)).toEqual(g);
+		expect(() => readGlossary('```tbx-term-import\n{not-json\n```\n')).toThrow('merge data is not valid');
+		expect(() => readGlossary(undefined as never)).toThrow('no TBX');
+	});
+	it('guards freePath and readLocalFile against invalid titles and non-finite or null inputs', async () => {
+		expect(freePath('Glossary .md', () => false)).toBe('Glossary.md');
+		expect(() => freePath('folder\\Glossary', () => false)).toThrow('note name');
+		expect(() => freePath(null as never, () => false)).toThrow('note name');
+		await expect(readLocalFile(null as never)).rejects.toThrow('Choose a local file');
+		await expect(readLocalFile({ size: Number.NaN } as File)).rejects.toThrow('4 MiB');
+		await expect(readLocalFile({ size: -1 } as File)).rejects.toThrow('4 MiB');
+		const spoofed = { size: 1, arrayBuffer: async () => new Uint8Array(MAX_BYTES + 1).buffer } as File;
+		await expect(readLocalFile(spoofed)).rejects.toThrow('4 MiB');
 	});
 });

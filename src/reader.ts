@@ -41,11 +41,14 @@ function definitions(el: Element): string[] {
 
 /** Read the supported v2 record structures. XML stays outside the page DOM. */
 export function readTbx(xml: string): Parsed {
+	if (typeof xml !== 'string') throw new Error('The XML is not valid.');
 	if (new TextEncoder().encode(xml).byteLength > MAX_BYTES) throw new Error('The file exceeds the 4 MiB limit.');
-	if (/<!\s*(DOCTYPE|ENTITY)\b/i.test(xml)) throw new Error('DTD and ENTITY declarations are not supported.');
-	const encoding = /<\?xml\b[^?]*encoding\s*=\s*["']([^"']+)["']/i.exec(xml)?.[1];
+	const clean = xml.replace(/^\uFEFF/, '');
+	if (!clean.trim() || clean.includes('\u0000')) throw new Error('The XML is not valid.');
+	if (/<!\s*(DOCTYPE|ENTITY)\b/i.test(clean)) throw new Error('DTD and ENTITY declarations are not supported.');
+	const encoding = /<\?xml\b[^?]*encoding\s*=\s*["']([^"']+)["']/i.exec(clean)?.[1];
 	if (encoding && !/^utf-?8$/i.test(encoding)) throw new Error('Use a UTF-8 XML file.');
-	const doc = new DOMParser().parseFromString(xml, 'application/xml');
+	const doc = new DOMParser().parseFromString(clean, 'application/xml');
 	const elements = Array.from(doc.getElementsByTagName('*'));
 	if (!doc.documentElement || elements.some((e) => name(e) === 'parsererror')) throw new Error('The XML is not valid.');
 	if (elements.some((e) => name(e) === 'conceptEntry')) throw new Error('Unsupported dialect: TBX v3 conceptEntry is not supported.');
@@ -64,7 +67,7 @@ export function readTbx(xml: string): Parsed {
 		const concept: Concept = { id, languages: Object.create(null) as Concept['languages'], definitions: definitions(entry) };
 		for (const lang of children(entry, 'langSet')) {
 			const label = lang.getAttribute('xml:lang') ?? '';
-			if (!label) {
+			if (!label.trim()) {
 				result.skipped.push(`${id}: a langSet has no xml:lang label.`);
 				continue;
 			}
@@ -107,6 +110,7 @@ export function preview(parsed: Parsed, source: string, target: string): Preview
 
 /** Numeric entities stop imported text from making Markdown links or HTML. */
 export function cell(text: string): string {
+	if (typeof text !== 'string') return '';
 	return text.replace(/[&<>"'\\|`*_[\]()!#^~:$%=]/g, (c) => `&#${c.charCodeAt(0)};`).replace(/\r\n?|\n/g, '<br>');
 }
 
@@ -133,14 +137,18 @@ export function mergeGlossary(old: Glossary, next: Glossary): { glossary: Glossa
 }
 
 export function readGlossary(markdown: string): Glossary {
+	if (typeof markdown !== 'string') throw new Error('This note has no TBX Term Import merge data.');
 	if (new TextEncoder().encode(markdown).byteLength > 16 * MAX_BYTES) throw new Error('The glossary note is too large to merge.');
-	const raw = /(?:^|\n)```tbx-term-import\n([^\n]+)\n```(?:\n|$)/.exec(markdown.replace(/\r\n?/g, '\n'))?.[1];
+	const normalized = markdown.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+	const raw = /(?:^|\n)```tbx-term-import\n([^\n]+)\n```(?:\n|$)/.exec(normalized)?.[1];
 	if (!raw) throw new Error('This note has no TBX Term Import merge data.');
-	const data: unknown = JSON.parse(raw);
+	let data: unknown;
+	try { data = JSON.parse(raw); }
+	catch { throw new Error('The merge data is not valid.'); }
 	if (!data || typeof data !== 'object') throw new Error('The merge data is not valid.');
 	const g = data as Partial<Glossary>;
 	const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s: unknown) => typeof s === 'string');
-	if (g.version !== 1 || typeof g.source !== 'string' || typeof g.target !== 'string' || g.source === g.target || !Array.isArray(g.rows) || g.rows.length > MAX_RECORDS) throw new Error('The merge data is not valid.');
+	if (g.version !== 1 || typeof g.source !== 'string' || typeof g.target !== 'string' || !g.source.trim() || !g.target.trim() || g.source === g.target || !Array.isArray(g.rows) || g.rows.length > MAX_RECORDS) throw new Error('The merge data is not valid.');
 	const ids = new Set<string>();
 	for (const row of g.rows) {
 		if (!row || typeof row.id !== 'string' || !row.id || ids.has(row.id) || !strings(row.source) || !strings(row.target) || !strings(row.definitions) || !strings(row.missing)) throw new Error('The merge data is not valid.');
@@ -150,8 +158,8 @@ export function readGlossary(markdown: string): Glossary {
 }
 
 export function freePath(title: string, exists: (path: string) => boolean): string {
-	if (!title.trim() || /[\\/:*?"<>|#^[\]]/.test(title) || Array.from(title).some((c) => c.charCodeAt(0) < 32) || title === '.' || title === '..') throw new Error('Use a note name with no path or reserved characters.');
-	const base = title.trim().replace(/\.md$/i, '');
+	if (typeof title !== 'string' || !title.trim() || /[\\/:*?"<>|#^[\]]/.test(title) || Array.from(title).some((c) => c.charCodeAt(0) < 32) || title.trim() === '.' || title.trim() === '..') throw new Error('Use a note name with no path or reserved characters.');
+	const base = title.trim().replace(/\.md$/i, '').trim();
 	if (!base || base.endsWith('.') || base.startsWith('.')) throw new Error('Use a note name with no path or reserved characters.');
 	for (let n = 0; n < 10000; n++) {
 		const path = `${base}${n ? '-' + n : ''}.md`;
@@ -161,8 +169,11 @@ export function freePath(title: string, exists: (path: string) => boolean): stri
 }
 
 export async function readLocalFile(file: File): Promise<string> {
-	if (file.size > MAX_BYTES) throw new Error('The file exceeds the 4 MiB limit.');
-	try { new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()); }
+	if (!file) throw new Error('Choose a local file.');
+	if (typeof file.size !== 'number' || !Number.isFinite(file.size) || file.size < 0 || file.size > MAX_BYTES) throw new Error('The file exceeds the 4 MiB limit.');
+	if (typeof file.arrayBuffer !== 'function') throw new Error('Choose a local file.');
+	const buffer = await file.arrayBuffer();
+	if (buffer.byteLength > MAX_BYTES) throw new Error('The file exceeds the 4 MiB limit.');
+	try { return new TextDecoder('utf-8', { fatal: true }).decode(buffer); }
 	catch { throw new Error('Use a UTF-8 XML file.'); }
-	return file.text();
 }

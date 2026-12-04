@@ -12,10 +12,13 @@ export default class TbxTermImportPlugin extends Plugin {
  settings: TbxTermImportSettings = { ...DEFAULT_SETTINGS };
  pro: SponsorsManager | null = null;
  readonly modals = new Set<ImportModal>();
+ private unloaded = false;
  async onload(): Promise<void> {
+   this.unloaded = false;
    // First: "What's new" reads its state before the settings load (packages/hello). It does not wait.
    setupHello(this, WHATS_NEW);
   await this.loadSettings();
+  if (this.unloaded) return;
   const pro = createGitHubSponsors(this.app, this.manifest.id, SPONSORS, this);
   this.pro = pro;
   pro.init();
@@ -27,15 +30,20 @@ export default class TbxTermImportPlugin extends Plugin {
   this.addCommand({ id: 'import-batch', name: 'Import several local term files (pro)', callback: () => { this.openImport('batch'); } });
   this.addCommand({ id: 'merge-file', name: 'Merge a later term import (pro)', callback: () => { this.openImport('merge'); } });
   this.app.workspace.onLayoutReady(() => {
+   if (this.unloaded) return;
    void pro.refresh();
-   this.registerInterval(window.setInterval(() => void pro.refresh(), 6 * 60 * 60 * 1000));
+   this.registerInterval(window.setInterval(() => { if (!this.unloaded) void pro.refresh(); }, 6 * 60 * 60 * 1000));
   });
  }
  onunload(): void {
-  for (const modal of this.modals) modal.close();
+  this.unloaded = true;
+  for (const modal of [...this.modals]) modal.close();
+  this.modals.clear();
+  this.pro = null;
   resetPro();
  }
  openImport(mode: ImportMode = 'single'): ImportModal | null {
+  if (this.unloaded) return null;
   if (mode !== 'single' && !isPro()) {
    proNotice('This is a pro feature.');
    return null;
@@ -50,6 +58,7 @@ export default class TbxTermImportPlugin extends Plugin {
  }
  async saveSettings(): Promise<void> { await this.saveData(this.settings); }
  async writeGlossary(title: string, filename: string, report: Preview, mode: ImportMode, glossary: Glossary = report, changes: Change[] = []): Promise<TFile> {
+  if (this.unloaded) throw new Error('The plugin is closed.');
   if (mode !== 'single' && !isPro()) throw new Error('Pro is required for batch import and merge.');
   if (!report.rows.length) throw new Error('There are no supported rows in the selected languages.');
   const path = normalizePath(freePath(title, (p) => !!this.app.vault.getAbstractFileByPath(normalizePath(p))));

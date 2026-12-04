@@ -67,15 +67,16 @@ export class ImportModal extends Modal {
 
 	async loadFiles(files: File[]): Promise<void> {
 		if (this.busy || this.closed) return;
+		const list = Array.isArray(files) ? files.filter(Boolean) : [];
 		const generation = ++this.generation;
 		this.create.disabled = true;
 		this.loaded = [];
 		this.plans = [];
-		if (this.mode !== 'batch' && files.length > 1) { this.refresh(); this.result.textContent = 'Choose one local file in this mode.'; return; }
-		if (files.length > 20) { this.refresh(); this.result.textContent = 'Choose up to 20 files per batch.'; return; }
+		if (this.mode !== 'batch' && list.length > 1) { this.refresh(); this.result.textContent = 'Choose one local file in this mode.'; return; }
+		if (list.length > 20) { this.refresh(); this.result.textContent = 'Choose up to 20 files per batch.'; return; }
 		this.result.textContent = 'Reading local files.';
 		const loaded: Loaded[] = [];
-		for (const file of files) {
+		for (const file of list) {
 			try { loaded.push({ name: file.name, parsed: readTbx(await readLocalFile(file)), error: '' }); }
 			catch (e) { loaded.push({ name: file.name, parsed: null, error: message(e) }); }
 		}
@@ -101,11 +102,16 @@ export class ImportModal extends Modal {
 			this.previousPath = file.path;
 			this.baseLabel.textContent = `Prior glossary: ${file.path}. The prior note stays unchanged.`;
 			if (this.loaded.length) { this.source.value = prior.source; this.target.value = prior.target; }
-		} catch (e) { this.previous = null; this.baseLabel.textContent = message(e); }
+		} catch (e) {
+			if (this.closed) return;
+			this.previous = null;
+			this.baseLabel.textContent = message(e);
+		}
 		this.refresh();
 	}
 
 	refresh(): void {
+		if (this.closed) return;
 		this.plans = [];
 		this.area.empty();
 		if (this.mode === 'batch' && this.loaded.length) this.area.createEl('p', { text: `${this.loaded.length} local files: ${this.loaded.map((f) => f.name).join(', ')}` });
