@@ -20,7 +20,7 @@ export class TbxTermImportSettingTab extends PluginSettingTab {
  productSettingDefinitions(): SettingDefinitionItem[] {
   return [
    { name: 'New glossary name', desc: 'The proposed note name. The importer adds a number if the name exists.', control: { type: 'text', key: 'title', defaultValue: DEFAULT_SETTINGS.title } },
-   { name: 'Pro catalog value', visible: () => !this.plugin.pro || proNoticeKind(this.plugin.pro) === 'pitch', render: (setting: Setting) => { setting.settingEl.empty(); renderProValueCard(setting.settingEl, { pluginId: 'tbx-term-import', surface: 'settings', detail: PRO_UI.proSummary }); } }, ...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : []),
+   { name: 'Pro catalog value', visible: () => !this.plugin.pro || proNoticeKind(this.plugin.pro) === 'pitch', render: (setting: Setting) => { setting.settingEl.empty(); renderProValueCard(setting.settingEl, { pluginId: 'tbx-term-import', surface: 'settings', detail: PRO_UI.proSummary, proFeatures: ['Import multiple TBX term files in one run with separate summary reports', 'Merge later glossary imports by concept ID with a side-by-side change review', 'Keep fenced local merge metadata intact so future imports update cleanly'] }); } }, ...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : []),
   ];
  }
  async setControlValue(key: string, value: unknown): Promise<void> {
